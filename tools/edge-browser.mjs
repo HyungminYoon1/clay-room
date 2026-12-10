@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {verifyGestures} from "./gesture-browser.mjs";
 import {readFile,writeFile,mkdir} from "node:fs/promises";
 import {resolve} from "node:path";
 import {fileURLToPath,pathToFileURL} from "node:url";
@@ -37,7 +38,7 @@ export async function runEdges(browser,baseURL,tag="final"){
     return {ctx,page,errors};
   }
   const upload=(page,name,contents)=>page.locator(config.open).setInputFiles({name,mimeType:"application/json",buffer:Buffer.from(contents)});
-  const field=async(page,id,value)=>{await page.locator(id).fill(value);await page.locator(id).press("Tab");};
+  const field=async(page,id,value)=>{await page.locator(id).fill(String(value));await page.locator(id).press("Tab");};
   async function check(name,fn,mode="normal"){
     const {ctx,page,errors}=await fresh(mode);
     try{await fn(page);assert.equal(JSON.stringify(await page.evaluate(()=>window.__edgeSiblings())),JSON.stringify(Array(3).fill("EDGE sibling sentinel")));assert.equal(errors.length,0,errors.join("; "));results.push({name,status:"PASS",fixture:mode});}
@@ -112,6 +113,183 @@ export async function runEdges(browser,baseURL,tag="final"){
       await surface.scrollIntoViewIfNeeded();await page.screenshot({path:resolve(out,tag+"-edited-"+width+".png")});
     }
   });
+  await check("five brushes deform mesh; input ranges, symmetry, refinement and undo", async page => {
+    const canvas = page.locator("#viewport canvas");
+    await page.locator('[data-view="front"]').click();
+    await field(page,"#radius",0.38);
+    await field(page,"#strength",0.07);
+    assert.equal(Number(await page.locator("#radius-slider").inputValue()),0.38);
+    assert.equal(Number(await page.locator("#strength-slider").inputValue()),0.07);
+    await page.locator("#radius-slider").press("ArrowRight");
+    assert.equal(await page.locator("#radius").inputValue(),await page.locator("#radius-slider").inputValue());
+    await page.locator("#strength-slider").press("ArrowLeft");
+    assert.equal(await page.locator("#strength").inputValue(),await page.locator("#strength-slider").inputValue());
+    const initial = await page.evaluate(() => window.__edgeRead());
+    const initialPositions = JSON.parse(initial).objects[0].mesh.positions;
+    async function stroke() {
+      await canvas.scrollIntoViewIfNeeded();
+      const r = await canvas.boundingBox();
+      const x = r.x+r.width/2+Math.min(r.width,r.height)*0.07, y = r.y+r.height/2;
+      await page.mouse.move(x,y);
+      await page.mouse.down();
+      await page.mouse.move(x+14,y+5,{steps:6});
+      await page.mouse.up();
+      return page.evaluate(() => JSON.parse(window.__edgeRead()).objects[0].mesh.positions);
+    }
+    for (const brush of ["add","subtract","smooth","flatten","crease"]) {
+      await page.locator('[data-tool="'+brush+'"]').click();
+      const changed = await stroke();
+      assert.ok(changed.some((v,i) => v !== initialPositions[i]),brush+" did not deform the mesh");
+      await page.locator("#undo").click();
+      assert.deepEqual(JSON.parse(await page.evaluate(() => window.__edgeRead())), JSON.parse(initial), "undo did not restore "+brush);
+    }
+    await page.locator('[data-tool="add"]').click();
+    const single = await stroke();
+    await page.locator("#undo").click();
+    await page.locator("#mirror").check();
+    const mirrored = await stroke();
+    assert.ok(mirrored.some((v,i) => v !== single[i] && initialPositions[i-i%3] < 0),"mirror did not affect the opposite side");
+    await page.locator("#undo").click();
+    await page.locator("#refine").click();
+    const refined = await page.evaluate(() => JSON.parse(window.__edgeRead()).objects[0].mesh);
+    assert.ok(refined.positions.length > initialPositions.length);
+    assert.ok(refined.indices.length > JSON.parse(initial).objects[0].mesh.indices.length);
+    await page.locator("#undo").click();
+    assert.deepEqual(JSON.parse(await page.evaluate(() => window.__edgeRead())), JSON.parse(initial));
+    await page.locator("#redo").click();
+    assert.equal((await page.evaluate(() => JSON.parse(window.__edgeRead()).objects[0].mesh.indices.length)),refined.indices.length);
+  });
+
+  await check("add, copy, select, transform, resize volume, material, delete and merge", async page => {
+    const scene = () => page.evaluate(() => JSON.parse(window.__edgeRead()));
+    await page.locator("#add-object").click();
+    await page.locator("#add-shape").selectOption("pebble");
+    await page.locator("#add-quality").selectOption("low");
+    await field(page,"#add-size",0.8);
+    await page.locator('#add-dialog button[value="add"]').click();
+    await page.waitForFunction(() => document.querySelectorAll("#object-list button").length===2);
+    await field(page,"#title","두 번째 덩어리");
+    await field(page,"#rotation1",15);
+    await field(page,"#scale2",1.2);
+    await field(page,"#position0",0.45);
+    await page.locator('[data-color="#496961"]').click();
+    await field(page,"#metalness",0.3);
+    const two=await scene(),chosen=two.objects.find(o=>o.id===two.activeId);
+    assert.equal(chosen.title,"두 번째 덩어리");
+    assert.equal(chosen.transform.rotation[1],15); assert.equal(chosen.transform.position[0],0.45);
+    assert.equal(chosen.material.color,"#496961"); assert.equal(chosen.material.metalness,0.3);
+    await field(page,"#volume-factor",8);await page.locator("#volume-apply").click();
+    const resized=await scene(),scaled=resized.objects.find(o=>o.id===chosen.id);
+    assert.ok(scaled.transform.scale.every((n,i)=>Math.abs(n-2*chosen.transform.scale[i])<1e-7));
+    await page.locator("#copy-object").click();assert.equal((await scene()).objects.length,3);
+    await page.locator("#delete-object").click();assert.equal((await scene()).objects.length,2);
+    await page.locator("#undo").click();assert.equal((await scene()).objects.length,3);
+    await page.locator("#object-list button").first().click();
+    assert.equal(await page.locator("#object-list button").first().getAttribute("aria-pressed"),"true");
+    for(const box of await page.locator("#object-list input[type=checkbox]").all()) await box.check();
+    await page.locator("#merge-objects").click();
+    assert.equal((await scene()).objects.length,1);
+    await page.locator("#undo").click();
+    assert.equal((await scene()).objects.length,3);
+  });
+
+  await check("ratio and plane controls, worker cancellation and measured cut volume", async page => {
+    const model=await import("../dist/src/scene-model.js");
+    const original=await page.evaluate(() => window.__edgeRead());
+    await page.locator("details").filter({has:page.locator("#cut-ratio")}).locator("summary").click();
+    await page.locator("#plane-preset").selectOption("1");
+    await page.locator("#plane-center").click();
+    await page.locator("#show-plane").check();
+    assert.ok(await page.evaluate(() => window.__edgeRead())===original);
+    await field(page,"#split-ratio",35);
+    await page.evaluate(() => {
+      document.querySelector("#cut-ratio").click();
+      document.querySelector("#cancel-cut").click();
+    });
+    assert.match(await page.locator("#status").innerText(),/취소/);
+    assert.ok(await page.evaluate(() => window.__edgeRead())===original);
+    await page.locator("#cut-ratio").click();
+    await page.waitForFunction(() => document.querySelector("#status").textContent.includes("분할 완료"),null,{timeout:25000});
+    const parts=model.parse(await page.evaluate(() => window.__edgeRead())).objects;
+    assert.equal(parts.length,2);
+    assert.ok(parts.every(o=>model.closed(o.mesh)));
+    const volumes=parts.map(model.volume);
+    assert.ok(Math.abs(volumes[0]/(volumes[0]+volumes[1])-0.35)<0.002);
+    await page.locator("#undo").click();
+    assert.deepEqual(JSON.parse(await page.evaluate(() => window.__edgeRead())), JSON.parse(original));
+  });
+
+  await check("camera views, grid, wireframe and selection controls operate without saving mesh", async page => {
+    const original=await page.evaluate(() => window.__edgeRead());
+    const canvas=page.locator("#viewport canvas");
+    const image=()=>canvas.evaluate(c=>c.toDataURL());
+    await page.locator("#selection-settings summary").click();
+    await page.locator("#selection-mode").selectOption("hidden");
+    const frames=new Set();
+    for(const view of ["front","side","top","isometric"]){
+      await page.locator('[data-view="'+view+'"]').click();
+      frames.add(await image());
+    }
+    assert.ok(frames.size>=3);
+    const shaded=await image();await page.locator("#wire").check();assert.ok(await image()!==shaded);
+    const wired=await image();await page.locator("#ground").uncheck();assert.ok(await image()!==wired);
+    await page.locator("#selection-mode").selectOption("always");
+    await field(page,"#selection-width",2.5);await page.locator("#selection-opacity").press("End");
+    const border=await image();await page.locator("#selection-mode").selectOption("hidden");assert.ok(await image()!==border);
+    await field(page,"#camera0",0.5);
+    assert.equal(Number(await page.locator("#camera0").inputValue()),0.5);
+    await page.locator("[data-pan]").first().click();
+    await page.locator("#focus-object").click();assert.ok(await canvas.evaluate(n=>n===document.activeElement));
+    await page.locator("#fit-scene").click();assert.ok(await canvas.evaluate(n=>n===document.activeElement));
+    assert.ok(await page.evaluate(() => window.__edgeRead())===original);
+  });
+
+  await check("the first brush click selects another body and only the next click sculpts it", async page => {
+    await page.locator("#copy-object").click();
+    await field(page, "#position0", 3);
+    await page.locator('[data-view="front"]').click();
+    const before = JSON.parse(await page.evaluate(() => window.__edgeRead()));
+    const entries = page.locator("#object-list button");
+    await entries.first().click();
+    await page.locator('[data-tool="add"]').click();
+    const canvas = page.locator("#viewport canvas");
+    await canvas.scrollIntoViewIfNeeded();
+    const box = await canvas.boundingBox();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await page.mouse.click(x, y);
+    assert.equal(await entries.last().getAttribute("aria-pressed"), "true");
+    const selected = JSON.parse(await page.evaluate(() => window.__edgeRead()));
+    assert.deepEqual(selected.objects, before.objects);
+    await page.mouse.click(x, y);
+    const edited = JSON.parse(await page.evaluate(() => window.__edgeRead()));
+    assert.deepEqual(edited.objects[0], before.objects[0]);
+    assert.notDeepEqual(edited.objects[1].mesh.positions, before.objects[1].mesh.positions);
+  });
+
+  await check("version 1 opens as an editable scene and recovers as JSON after WebGL loss", async page => {
+    const legacy = JSON.parse(raw).objects[0];
+    delete legacy.id;
+    legacy.title = "이전 조각";
+    await upload(page, "legacy.json", JSON.stringify(legacy));
+    await page.waitForFunction(() => document.querySelector("#title").value === "이전 조각");
+    const imported = JSON.parse(await page.evaluate(() => window.__edgeRead()));
+    assert.equal(imported.version, 2);
+    assert.deepEqual(imported.objects[0].mesh, legacy.mesh);
+    await field(page, "#title", "보관할 조각");
+    await page.locator("#viewport canvas").evaluate(canvas => {
+      canvas.getContext("webgl2").getExtension("WEBGL_lose_context").loseContext();
+    });
+    await page.waitForFunction(() => document.querySelector("#status").textContent.includes("JSON"));
+    const promise = page.waitForEvent("download");
+    await page.locator("#save").click();
+    const download = await promise;
+    const filePath = await download.path();
+    const content = JSON.parse(await readFile(filePath, "utf8"));
+    assert.equal(content.objects[0].title, "보관할 조각");
+    assert.deepEqual(content.objects[0].mesh, legacy.mesh);
+  });
+
+  results.push(...await verifyGestures(browser,baseURL));
   await writeFile(resolve(out,tag+"-browser.json"),JSON.stringify({app,baseURL,results},null,2));
   return results;
 }

@@ -169,7 +169,13 @@ function tool(value) {
   $("tool-name").textContent = names[value];
   $('move-options').hidden=value!=='move';
   $('keyboard-mode').textContent='좌표 m · 방향키·WASD: '+(value==='move'?'선택 객체':'카메라 중심');
-  $('cursor-help').textContent=value==='move'?'드래그·방향키·WASD로 객체 이동 · Shift 정밀 · V 카메라 이동 · Esc 취소':'클릭 선택 · 방향키·WASD 카메라 이동 · G 객체 이동 · 오른쪽 드래그 회전';
+  const help = {
+    select: '클릭하거나 탭해 객체를 선택하세요. 형태를 바꾸려면 밀기나 깎기를 고르세요.',
+    move: '선택한 객체를 드래그해 이동 · 방향키·WASD로 미세 조정 · Esc로 취소',
+    pan: '드래그하거나 한 손가락으로 밀어 카메라 중심을 옮기세요.',
+    view: '드래그해 회전 · 마우스 휠 또는 두 손가락으로 확대·축소',
+  };
+  $('cursor-help').textContent = help[value] ?? '선택한 표면을 드래그해 조각 · Shift로 다듬기 · Esc로 이번 획 취소';
   document
     .querySelectorAll("[data-tool]")
     .forEach((b) => b.setAttribute("aria-pressed", b.dataset.tool === mode));
@@ -181,7 +187,12 @@ document
   .forEach((b) => (b.onclick = () => {tool(b.dataset.tool);view?.canvas.focus({preventScroll:true});}));
 document
   .querySelectorAll("[data-view]")
-  .forEach((b) => (b.onclick = () => view?.view(b.dataset.view)));
+  .forEach((b) => (b.onclick = () => showView(b.dataset.view)));
+function showView(name, all) {
+  if (!view) return;
+  view.view(name, all);
+  view.canvas.focus({preventScroll:true});
+}
 for (const id of ["radius", "strength"]) {
   const assign = (value) => {
     const n = Number(value),
@@ -240,12 +251,17 @@ function stamp(e) {
   view.refresh();
   view.cursor(hit, brush.radius);
 }
-function endStroke() {
+function endStroke(cancel = false) {
   if (!stroke) return;
   const s = stroke;
   stroke = null;
   view?.holdSelection(false);
-  if (s.changed) {
+  if (view) view.controls.enabled = true;
+  if (cancel && s.changed) {
+    scene = s.before;
+    rebuild();
+    status("조각을 취소했습니다.");
+  } else if (s.changed) {
     importGeneration++;
     try {
       validate(scene);
@@ -261,10 +277,10 @@ function endStroke() {
   }
   controls();
 }
-function beginMovement(kind,frame=null){
+function beginMovement(kind,frame=null,pointerId=null){
   if(movement||stroke||job||exporting||!view)return false;
   importGeneration++;
-  movement={kind,frame,before:structuredClone(scene),changed:false,raw:[0,0,0],dragged:false};
+  movement={kind,frame,pointerId,before:structuredClone(scene),changed:false,raw:[0,0,0],dragged:false};
   view.holdSelection(true);view.cursor(null,brush.radius);return true;
 }
 function moveObject(delta){
@@ -316,9 +332,11 @@ if (view) {
     e.preventDefault();
     view.controls.enabled = false;
     if(mode==='move'){
-      beginMovement('pointer',view.beginObjectDrag(e.clientX,e.clientY,hit.world,moveAxis));view.canvas.setPointerCapture(e.pointerId);controls();return;
+      beginMovement('pointer',view.beginObjectDrag(e.clientX,e.clientY,hit.world,moveAxis),e.pointerId);
+      view.canvas.setPointerCapture(e.pointerId);controls();return;
     }
     stroke = {
+      pointerId: e.pointerId,
       before: structuredClone(scene),
       normal: hit.normal,
       changed: 0,
@@ -332,10 +350,12 @@ if (view) {
   });
   view.canvas.addEventListener("pointermove", (e) => {
     if(movement?.kind==='pointer'){
+      if (e.pointerId !== movement.pointerId) return;
       const frame=movement.frame;if(!movement.dragged&&Math.hypot(e.clientX-frame.x,e.clientY-frame.y)<3)return;
       movement.dragged=true;const raw=view.objectDragDelta(frame,e.clientX,e.clientY);if(!raw)return;
       const delta=raw.map((v,i)=>(v-movement.raw[i])*(e.shiftKey ? .1 : 1));movement.raw=raw;moveObject(delta);
     } else if (stroke) {
+      if (e.pointerId !== stroke.pointerId) return;
       if (Math.hypot(e.clientX - stroke.lastX, e.clientY - stroke.lastY) < 2)
         return;
       stroke.lastX = e.clientX;
@@ -345,10 +365,10 @@ if (view) {
       view.cursor(view.pick(e.clientX, e.clientY), brush.radius);
   });
   for (const type of ["pointerup", "pointercancel", "lostpointercapture"])
-    view.canvas.addEventListener(type, () => {
-      endStroke();
-      if(movement?.kind==='pointer')endMovement(type!=='pointerup');
-      view.controls.enabled = true;
+    view.canvas.addEventListener(type, event => {
+      const cancel = type !== "pointerup";
+      if (event.pointerId === stroke?.pointerId) endStroke(cancel);
+      if (movement?.kind === "pointer" && event.pointerId === movement.pointerId) endMovement(cancel);
     });
   view.canvas.addEventListener("pointerleave", () => {
     if (!stroke) view.cursor(null, brush.radius);
@@ -487,8 +507,14 @@ document.addEventListener("keydown", (e) => {
     $("save").click();
   }
   const focused=document.activeElement===view?.canvas||document.activeElement===document.body;
-  if(!view||!focused||job||exporting||stroke)return;
-  if(e.key==='Escape'&&(movement||keyboardKind)){e.preventDefault();endMovement(true);return;}
+  if(!view||!focused||job||exporting)return;
+  if(e.key==='Escape'&&(stroke||movement||keyboardKind)){
+    e.preventDefault();
+    if (stroke) endStroke(true);
+    else endMovement(true);
+    return;
+  }
+  if (stroke) return;
   if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.repeat){
     const key=e.key.toLowerCase();if(key==='g'||key==='v'){e.preventDefault();tool(key==='g'&&mode!=='move'?'move':'select');return;}
     if(key==='f'){e.preventDefault();endMovement();view.view('isometric',false);return;}
@@ -554,7 +580,7 @@ $('merge-objects').onclick=()=>{if(change(()=>{mergeObjects(scene,[...marked]);m
 $('volume-apply').onclick=()=>{if(change(()=>resizeVolume(scene,Number($('volume-factor').value))))status('세 축의 길이를 같은 비율로 바꾸었습니다.');};
 for(let i=0;i<3;i++)$('camera'+i).onchange=()=>{try{view?.target([0,1,2].map(k=>Number($('camera'+k).value)));}catch(e){status(e.message);renderCamera();}};
 document.querySelectorAll('[data-pan]').forEach(b=>b.onclick=()=>view?.pan(...b.dataset.pan.split(',').map(Number)));
-$('focus-object').onclick=()=>view?.view('isometric',false);$('fit-scene').onclick=()=>view?.view('isometric',true);
+$('focus-object').onclick=()=>showView('isometric',false);$('fit-scene').onclick=()=>showView('isometric',true);
 function finishJob(message){if(!job)return;clearTimeout(job.timer);job.worker.terminate();job=null;$('cancel-cut').hidden=true;status(message);}
 function runCut(byRatio){
   if(job||exporting||!view)return;endStroke();endMovement();if(scene.objects.length>=8){status('분할하려면 객체 자리가 한 개 필요합니다.');return;}
