@@ -71,6 +71,18 @@ canvas:focus-visible {
   left: 10px;
   z-index: 50;
 }
+header:has(#file-warning:not([hidden])) {
+  height: auto;
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+#file-warning {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 13px;
+  color: #853814;
+  text-align: right;
+}
 header {
   padding: 14px 22px;
   display: flex;

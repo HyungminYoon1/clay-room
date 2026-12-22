@@ -36,18 +36,28 @@ try {
 marked.add(p.id);
 function save() {
   dirty = true;
+  const warning = $("file-warning");
+  warning.hidden = false;
   if (blocked) {
+    warning.textContent = "기존 기록을 보존하고 있습니다. 현재 작업은 프로젝트 파일로 저장하세요.";
     $("storage-status").textContent = "기존 저장 보존";
     return;
   }
+  let oversized = false;
   try {
     const raw = encode(scene);
-    if (new TextEncoder().encode(raw).byteLength > 3500000) throw Error();
+    oversized = new TextEncoder().encode(raw).byteLength > 3500000;
+    if (oversized) throw Error();
     localStorage.setItem(KEY, raw);
     if (localStorage.getItem(KEY) !== raw) throw Error();
     dirty = false;
+    warning.hidden = true;
+    warning.textContent = "";
     $("storage-status").textContent = "자동 저장됨";
   } catch {
+    warning.textContent = oversized
+      ? "자동 저장 한도 3.5MB를 넘었습니다. ‘프로젝트 저장’을 눌러 파일로 저장하세요."
+      : "브라우저에 저장하지 못했습니다. ‘프로젝트 저장’으로 파일을 보관하세요.";
     $("storage-status").textContent = "파일 저장 필요";
     status("이 모델은 프로젝트 파일로 저장해 주세요.");
   }
@@ -437,6 +447,7 @@ function replace(q) {
   rebuild();
   view?.view("isometric");
   save();
+  return true;
 }
 // Escape can leave a previous method="dialog" submission in returnValue.
 function openShapeDialog(id) {
@@ -459,9 +470,17 @@ $("open").onchange = async () => {
     const raw = await file.text();
     if (token !== importGeneration) return;
     const q = parse(raw);
-    if (confirm("현재 조각을 불러온 파일로 바꿀까요?")) replace(q);
+    if (confirm("현재 조각을 불러온 파일로 바꿀까요?") && replace(q)) {
+      status("객체 " + scene.objects.length + "개를 불러왔습니다." + (dirty ? " 파일 저장이 필요합니다." : ""));
+    }
   } catch (e) {
-    if (token === importGeneration) status(e.message);
+    if (token !== importGeneration) return;
+    const reason = file.size > 24000000
+      ? "24MB 이하의 프로젝트 파일을 선택하세요."
+      : e.message === "지원하지 않는 프로젝트 버전입니다."
+        ? e.message
+        : "프로젝트 파일을 읽을 수 없습니다. JSON 형식을 확인하세요.";
+    status(reason + " 기존 작업은 유지됩니다.");
   }
 };
 for (const kind of ["glb", "stl", "png"])

@@ -18,6 +18,7 @@ export function validate(scene){
 export function encode(scene){validate(scene);return JSON.stringify({...scene,objects:scene.objects.map(o=>({...o,mesh:{positions:Array.from(o.mesh.positions),indices:Array.from(o.mesh.indices)}}))});}
 export function parse(raw){
   if(typeof raw!=='string'||new TextEncoder().encode(raw).byteLength>24000000)throw Error('24MB 이하 JSON을 선택하세요.');const data=JSON.parse(raw);
+  if(data?.version!==undefined&&![1,2].includes(data.version))throw new RangeError("지원하지 않는 프로젝트 버전입니다.");
   const legacy=data?.version===1;
   const records=legacy?[data]:data?.objects;
   if(!Array.isArray(records)||!records.length||records.length>MAX_OBJECTS)throw Error('객체는 1–8개입니다.');
