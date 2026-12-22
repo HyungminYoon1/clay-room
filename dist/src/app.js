@@ -26,12 +26,20 @@ let importGeneration = 0;
 // A late file read must not discard even an input that has not blurred yet.
 document.addEventListener("input", () => { importGeneration++; });
 const keyboardMotion=new SmoothKeys();
+let savedSnapshot;
 try {
   const raw = localStorage.getItem(KEY);
+  savedSnapshot = raw;
   if (raw) {scene = parse(raw);p=active(scene);}
 } catch {
   blocked = true;
-  status("기존 저장 내용을 보존합니다. 파일을 열거나 새 조각을 만들어 주세요.");
+  if (savedSnapshot === undefined) {
+    $("storage-status").textContent = "저장 불가 · 파일로 저장";
+    status("이 탭에서만 작업할 수 있습니다. 저장 권한을 확인하거나 프로젝트 파일로 저장하세요.");
+  } else {
+    $("storage-status").textContent = "기존 저장 보존";
+    status("기존 저장 내용을 보존합니다. 파일을 열거나 새 조각을 만들어 주세요.");
+  }
 }
 marked.add(p.id);
 function save() {
@@ -39,6 +47,11 @@ function save() {
   const warning = $("file-warning");
   warning.hidden = false;
   if (blocked) {
+    if (savedSnapshot === undefined) {
+      $("storage-status").textContent = "저장 불가 · 파일로 저장";
+      warning.textContent = "이 탭에서만 유지됩니다. 프로젝트 파일로 저장하세요.";
+      return;
+    }
     warning.textContent = "기존 기록을 보존하고 있습니다. 현재 작업은 프로젝트 파일로 저장하세요.";
     $("storage-status").textContent = "기존 저장 보존";
     return;
@@ -48,8 +61,14 @@ function save() {
     const raw = encode(scene);
     oversized = new TextEncoder().encode(raw).byteLength > 3500000;
     if (oversized) throw Error();
+    if (localStorage.getItem(KEY) !== savedSnapshot) {
+      showConflict();
+      warning.textContent = "다른 탭의 저장본을 보호합니다. 프로젝트 파일로 저장하세요.";
+      return;
+    }
     localStorage.setItem(KEY, raw);
     if (localStorage.getItem(KEY) !== raw) throw Error();
+    savedSnapshot = raw;
     dirty = false;
     warning.hidden = true;
     warning.textContent = "";
@@ -435,13 +454,47 @@ $("save").onclick = () => {
     status(e.message);
   }
 };
+function showConflict() {
+  blocked = true;
+  $("open-latest").hidden = false;
+  $("storage-status").textContent = "자동 저장 중단";
+  status("다른 탭에서 기록이 바뀌었습니다. 현재 작업은 ‘프로젝트 저장’으로 보관하고 ‘최신본 열기’를 누르세요.");
+}
+$("open-latest").onclick = () => {
+  // The existing beforeunload handler guards edits made since the last save.
+  location.reload();
+};
+function allowReplacement() {
+  let latest;
+  try { latest = localStorage.getItem(KEY); }
+  catch { return true; } // Editing remains available without device storage.
+  if (latest === savedSnapshot) return true;
+  showConflict();
+  let title = "저장된 작품";
+  try {
+    if (latest) title = active(parse(latest)).title;
+  } catch { /* Never replace an unreadable file without confirmation. */ }
+  const question = latest === null
+    ? "다른 탭에서 기록을 지웠습니다. 이 기기에 새로 저장할까요?"
+    : "다른 탭에서 저장한 ‘" + title + "’을 교체할까요? 취소하면 최신 저장본을 유지합니다.";
+  if (!confirm(question)) return false;
+  try {
+    if (localStorage.getItem(KEY) !== latest) {
+      status("확인 중 저장본이 다시 바뀌어 교체를 중단했습니다.");
+      return false;
+    }
+    savedSnapshot = latest;
+    return true;
+  } catch { return false; }
+}
 function replace(q) {
-  if(job||exporting)return;
+  if(job||exporting||!allowReplacement())return;
   importGeneration++;
   endStroke();
   endMovement();
   scene = validate(q);p=active(scene);marked.clear();marked.add(p.id);
   blocked = false;
+  $("open-latest").hidden = true;
   history.back = [];
   history.forward = [];
   rebuild();
@@ -575,11 +628,8 @@ window.addEventListener("beforeunload", (e) => {
   }
 });
 window.addEventListener("storage", (e) => {
-  if (e.key === KEY) {
-    blocked = true;
-    status(
-      "다른 탭에서 파일이 변경되었습니다. 현재 조각은 프로젝트 파일로 보관하세요.",
-    );
+  if ((e.key === KEY || e.key === null) && e.newValue !== savedSnapshot) {
+    showConflict();
   }
 });
 function selectObject(id){if(job||stroke||exporting||movement)return;if(!scene.objects.some(o=>o.id===id))return;scene.activeId=id;p=active(scene);neighbors=adjacency(p.mesh);view?.setActiveObject(id);view?.flashSelection();render();if(view)previewPlane();view?.canvas.focus({preventScroll:true});}
