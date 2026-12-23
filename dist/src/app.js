@@ -73,10 +73,12 @@ function save() {
     warning.hidden = true;
     warning.textContent = "";
     $("storage-status").textContent = "자동 저장됨";
-  } catch {
+  } catch (error) {
     warning.textContent = oversized
       ? "자동 저장 한도 3.5MB를 넘었습니다. ‘프로젝트 저장’을 눌러 파일로 저장하세요."
-      : "브라우저에 저장하지 못했습니다. ‘프로젝트 저장’으로 파일을 보관하세요.";
+      : error?.name === "QuotaExceededError"
+        ? "브라우저 저장 공간이 부족합니다. ‘프로젝트 저장’으로 파일을 보관하세요."
+        : "브라우저에 저장하지 못했습니다. ‘프로젝트 저장’으로 파일을 보관하세요.";
     $("storage-status").textContent = "파일 저장 필요";
     status("이 모델은 프로젝트 파일로 저장해 주세요.");
   }
@@ -93,7 +95,7 @@ function rebuild() {
   if(view)previewPlane();
 }
 function render() {
-  $("title").value = p.title;
+  if (titleOwner !== p) $("title").value = p.title;
   const selected='선택 · '+p.title;if($('selected-object').textContent!==selected)$('selected-object').textContent=selected;
   $("color").value = p.material.color;
   $("roughness").value = p.material.roughness;
@@ -252,7 +254,41 @@ $("ground").onchange = () => {
     view.render();
   }
 };
-$("title").onchange = () => change(() => (p.title = $("title").value));
+// Coalesce title edits into a single history entry. Never commit a partial IME syllable.
+const titleInput = $("title");
+let titleTimer, composingTitle = false, titleOwner = null;
+function commitTitle() {
+  clearTimeout(titleTimer);
+  if (composingTitle || !titleOwner) return;
+  const owner = titleOwner;
+  titleOwner = null;
+  if (owner !== p) return;
+  const value = titleInput.value;
+  if (!value.trim()) {
+    titleInput.value = owner.title;
+    $("storage-status").textContent = "기존 제목 유지";
+    return;
+  }
+  if (value === owner.title) {
+    $("storage-status").textContent = "제목 변경 없음";
+    return;
+  }
+  change(() => (owner.title = value));
+}
+function queueTitle() {
+  clearTimeout(titleTimer);
+  titleOwner = p;
+  $("storage-status").textContent = "제목 편집 중…";
+  if (!composingTitle && titleInput.value.trim()) titleTimer = setTimeout(commitTitle, 320);
+}
+titleInput.addEventListener("compositionstart", () => { composingTitle = true; queueTitle(); });
+titleInput.addEventListener("compositionend", () => { composingTitle = false; queueTitle(); });
+titleInput.addEventListener("input", queueTitle);
+titleInput.addEventListener("change", commitTitle);
+titleInput.addEventListener("blur", commitTitle);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && titleInput.value.trim()) commitTitle();
+});
 for (const id of ["color", "roughness", "metalness"])
   $(id).onchange = () =>
     change(
@@ -622,7 +658,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) {endStroke();endMovement();}
 });
 window.addEventListener("beforeunload", (e) => {
-  if (dirty) {
+  if (dirty || titleOwner) {
     e.preventDefault();
     e.returnValue = "";
   }

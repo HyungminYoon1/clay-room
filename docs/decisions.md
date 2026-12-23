@@ -49,3 +49,7 @@ Decision: pinned Three.js 0.186.1 with GLTFExporter and STLExporter; same-origin
 ## D04 — UI font and local-only assets
 
 Unmodified Pretendard Variable 1.3.9, SIL OFL 1.1, full license supplied. No remote media or content-generated portraits. The first object is an original procedural folded pebble, editable with every tool. Files: assets/fonts, model demo, CSS. Review: same-origin assets and actual browser preview.
+
+## 2026-12-23 · 제목 입력 저장 시점
+
+입력란을 벗어나기 전까지 이전 제목에 대한 저장 완료 메시지가 남았다. 매 글자마다 전체 작업을 저장하면 한글 조합과 실행 취소 이력이 깨질 수 있다. dist/src/app.js에서 조합이 끝난 뒤 320ms 동안 입력이 없거나 입력을 마치면 기존 편집·저장 절차를 실행한다. 기존 저장 형식과 충돌 검사를 유지한다. 다른 탭에서 읽은 제목과 조합 중간 상태를 점검한다.

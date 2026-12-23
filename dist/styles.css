@@ -132,6 +132,7 @@ header {
   color: #958779;
 }
 .file-open {
+  position: relative;
   padding: 8px 10px;
   border: 1px solid #ddd5cc;
   border-radius: 5px;
@@ -139,6 +140,12 @@ header {
 }
 .file-open input {
   position: absolute;
+  top: 0;
+  left: 0;
+  padding: 0;
+  border: 0;
+  clip-path: inset(50%);
+  pointer-events: none;
   width: 1px;
   height: 1px;
   opacity: 0;
