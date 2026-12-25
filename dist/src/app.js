@@ -114,7 +114,7 @@ function render() {
     ? "최대 해상도에 도달했습니다."
     : "기존 형태와 조각을 그대로 보존합니다.";
   for (const group of ["position", "rotation", "scale"])
-    for (let i = 0; i < 3; i++) $(group + i).value = p.transform[group][i];
+    for (let i = 0; i < 3; i++) if (pendingTransform !== $(group + i)) $(group + i).value = p.transform[group][i];
   renderCamera();
 }
 function change(fn) {
@@ -159,8 +159,7 @@ for (const [group, label] of [
     input.min = group === "scale" ? ".001" : group==='rotation'?'-3600':"-100";
     input.max = group==='rotation'?'3600':"100";
     input.setAttribute("aria-label", label + " " + "XYZ"[i]);
-    input.onchange = () =>
-      change(() => (p.transform[group][i] = Number(input.value)));
+    bindTransform(input, group, i);
     l.append(input);
     row.append(l);
   }
@@ -256,6 +255,40 @@ $("ground").onchange = () => {
 };
 // Coalesce title edits into a single history entry. Never commit a partial IME syllable.
 const titleInput = $("title");
+let pendingTransform = null;
+function bindTransform(input, group, index) {
+  const value = () => p.transform[group][index];
+  input.oninput = () => {
+    pendingTransform = input;
+    $("storage-status").textContent = "변환값 편집 중…";
+  };
+  const apply = () => {
+    if (pendingTransform !== input) return true;
+    const next = input.valueAsNumber;
+    if (!Number.isFinite(next) || next < Number(input.min) || next > Number(input.max)) return false;
+    pendingTransform = null;
+    if (next === value()) {
+      $("storage-status").textContent = "변환값 변경 없음";
+      return true;
+    }
+    return change(() => (p.transform[group][index] = next));
+  };
+  input.onblur = () => {
+    if (!apply()) {
+      pendingTransform = null;
+      input.value = value();
+      $("storage-status").textContent = "기존 변환값 유지";
+    }
+  };
+  input.onkeydown = event => {
+    if (event.isComposing || event.keyCode === 229 || event.altKey || event.shiftKey) return;
+    if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "s") return;
+    event.preventDefault();
+    if (event.repeat) return;
+    if (apply()) $("save").click();
+    else $("storage-status").textContent = "입력 범위를 확인한 뒤 저장하세요.";
+  };
+}
 let titleTimer, composingTitle = false, titleOwner = null;
 function commitTitle() {
   clearTimeout(titleTimer);
@@ -666,7 +699,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) {endStroke();endMovement();}
 });
 window.addEventListener("beforeunload", (e) => {
-  if (dirty || titleOwner) {
+  if (dirty || titleOwner || pendingTransform) {
     e.preventDefault();
     e.returnValue = "";
   }
@@ -677,10 +710,14 @@ window.addEventListener("storage", (e) => {
   }
 });
 function selectObject(id){if(job||stroke||exporting||movement)return;if(!scene.objects.some(o=>o.id===id))return;scene.activeId=id;p=active(scene);neighbors=adjacency(p.mesh);view?.setActiveObject(id);view?.flashSelection();render();if(view)previewPlane();view?.canvas.focus({preventScroll:true});}
+function updateMergeButton(){
+  $('merge-objects').disabled=marked.size<2;
+}
 function renderObjects(){
   const t=totals(scene);$('object-count').textContent=`${scene.objects.length} / 8개 · 전체 ${t.vertices.toLocaleString()} 정점 / 131072`;
-  for(const id of marked)if(!scene.objects.some(o=>o.id===id))marked.delete(id);if(!marked.size)marked.add(p.id);
-  const list=$('object-list');list.replaceChildren();for(const object of scene.objects){const row=document.createElement('div');row.className='object-row';const check=document.createElement('input');check.type='checkbox';check.checked=marked.has(object.id);check.setAttribute('aria-label',object.title+' 병합 선택');check.onchange=()=>{if(check.checked)marked.add(object.id);else marked.delete(object.id);};const b=document.createElement('button');b.type='button';b.textContent=object.title;b.setAttribute('aria-pressed',object.id===p.id);b.onclick=()=>selectObject(object.id);row.append(check,b);list.append(row);}
+  for(const id of marked)if(!scene.objects.some(o=>o.id===id))marked.delete(id);
+  updateMergeButton();
+  const list=$('object-list');list.replaceChildren();for(const object of scene.objects){const row=document.createElement('div');row.className='object-row';const check=document.createElement('input');check.type='checkbox';check.checked=marked.has(object.id);check.setAttribute('aria-label',object.title+' 병합 선택');check.onchange=()=>{if(check.checked)marked.add(object.id);else marked.delete(object.id);updateMergeButton();};const b=document.createElement('button');b.type='button';b.textContent=object.title;b.setAttribute('aria-pressed',object.id===p.id);b.onclick=()=>selectObject(object.id);row.append(check,b);list.append(row);}
   const box=bounds(p);$('object-size').textContent=`선택 크기 ${box.size.map(x=>x.toPrecision(5)).join(' × ')} m`;
   $('object-volume').textContent=closed(p.mesh)?`닫힌 표면 부피 ${volume(p).toPrecision(6)} m³`:'열린 표면 · 부피 비율 분할 불가';
   $('copy-object').disabled=scene.objects.length>=8;$('delete-object').disabled=scene.objects.length===1;

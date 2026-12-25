@@ -80,4 +80,52 @@ export const checks = {
     assert.equal(await field.evaluate(el => !el.dispatchEvent(new KeyboardEvent("keydown",
       {bubbles:true,cancelable:true,key:"z",ctrlKey:true}))),false);
   },
+  async G02(page) {
+    const field = page.locator("#position0"), edited = "2.375";
+    const guarded = () => page.evaluate(() => !window.dispatchEvent(new Event("beforeunload", {cancelable:true})));
+    await field.fill("1.125");
+    await field.press("Tab");
+    await page.locator("#storage-status").filter({hasText:/저장됨/}).waitFor();
+    await field.fill(edited);
+    assert.ok(await guarded(), "pending field must be guarded");
+    assert.doesNotMatch(await page.locator("#storage-status").innerText(), /저장됨/);
+    const downloads = [];
+    page.on("download", file => downloads.push(file));
+    await field.evaluate(el => el.dispatchEvent(new KeyboardEvent("keydown",
+      {bubbles:true, cancelable:true, key:"s", ctrlKey:true, isComposing:true})));
+    const ready = page.waitForEvent("download");
+    await field.press("Control+s");
+    const {readFile} = await import("node:fs/promises");
+    const model = JSON.parse(await readFile(await (await ready).path(), "utf8"));
+    assert.ok(model.objects.find(o => o.id === model.activeId).transform.position[0] === Number(edited));
+    assert.equal(downloads.length, 1);
+    await page.locator("#storage-status").filter({hasText:/저장됨/}).waitFor();
+    assert.equal(await guarded(), false);
+    await page.reload();
+    assert.equal(await field.inputValue(), edited);
+    await field.fill("3.125");
+    const again = page.waitForEvent("download");
+    await field.press("Meta+s");
+    await again;
+    assert.equal(downloads.length, 2);
+    await field.fill("101");
+    await field.press("Control+s");
+    assert.equal(await guarded(), true);
+    assert.equal(downloads.length, 2);
+  },
+  async G10(page) {
+    await page.locator("#copy-object").click();
+    const check = page.locator("#object-list input"), merge = page.locator("#merge-objects");
+    for(const item of await check.all()) await item.uncheck();
+    await page.locator("#object-list button").first().click();
+    assert.equal(await page.locator("#object-list input:checked").count(),0);
+    assert.ok(await merge.isDisabled());
+    await check.first().check();
+    assert.ok(await merge.isDisabled());
+    await check.nth(1).check();
+    assert.ok(await merge.isEnabled());
+    await merge.click();
+    assert.equal(await check.count(),1);
+    assert.ok(await merge.isDisabled());
+  },
 };
