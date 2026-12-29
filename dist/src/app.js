@@ -589,12 +589,13 @@ function replace(q) {
   return true;
 }
 // Escape can leave a previous method="dialog" submission in returnValue.
-function openShapeDialog(id) {
+function openShapeDialog(id, opener) {
+  opener.focus({ preventScroll: true });
   const dialog = $(id);
   dialog.returnValue = "";
   dialog.showModal();
 }
-$("new").onclick = () => openShapeDialog("new-dialog");
+$("new").onclick = event => openShapeDialog("new-dialog", event.currentTarget);
 $("new-dialog").addEventListener("close", () => {
   if ($("new-dialog").returnValue === "create")
     try{replace(project($("shape").value, $("quality").value === "medium",Number($('initial-size').value)));}catch(e){status(e.message);}
@@ -738,7 +739,7 @@ function previewPlane(){try{const plane=planeParameters();view?.cutPlane(plane.n
 for(const id of ['plane0','plane1','plane2','plane-offset','show-plane'])$(id).onchange=previewPlane;
 $('plane-preset').onchange=()=>{const axis=Number($('plane-preset').value);[0,1,2].forEach(i=>$('plane'+i).value=i===axis?1:0);$('plane-offset').value=bounds(p).center[axis];previewPlane();};
 $('plane-center').onclick=()=>{try{const {normal}=planeParameters();$('plane-offset').value=bounds(p).center.reduce((s,x,i)=>s+x*normal[i],0);previewPlane();}catch(e){status(e.message);}};
-$('add-object').onclick=()=>openShapeDialog('add-dialog');
+$('add-object').onclick=event=>openShapeDialog('add-dialog',event.currentTarget);
 $('add-dialog').addEventListener('close',()=>{if($('add-dialog').returnValue!=='add')return;if(change(()=>{addObject(scene,$('add-shape').value,$('add-quality').value==='medium',Number($('add-size').value));p=active(scene);marked.add(p.id);})){view?.view('isometric');status('새 객체를 추가했습니다.');}});
 $('copy-object').onclick=()=>{if(change(()=>{duplicate(scene);p=active(scene);marked.add(p.id);})){view?.view('isometric');status('복사본을 추가했습니다.');}};
 $('delete-object').onclick=()=>{if(confirm('선택한 객체를 삭제할까요? 실행 취소로 복구할 수 있습니다.'))change(()=>removeObject(scene));};
