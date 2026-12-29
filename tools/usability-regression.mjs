@@ -1,0 +1,30 @@
+// Run each check on a freshly loaded app in an isolated Playwright context.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+
+export const checks = {
+  async J02(page) {
+    await page.fill("#title", "수치 저장 확인");
+    await page.locator("#title").press("Tab");
+    const field = page.locator("#roughness");
+    const readValue = doc => doc.objects[0].material.roughness;
+    const files = [];
+    page.on("download", file => files.push(file));
+    await page.waitForFunction(() => document.querySelector("#storage-status").textContent.includes("저장됨"));
+    await field.fill("2");
+    assert.doesNotMatch(await page.innerText("#storage-status"), /저장됨/);
+    await field.press("Control+s");
+    assert.equal(await field.inputValue(), "2");
+    assert.ok(await page.evaluate(() => !dispatchEvent(new Event("beforeunload", {cancelable:true}))));
+    await field.fill("0.23");
+    await field.dispatchEvent("keydown", {key:"s",ctrlKey:true,isComposing:true});
+    for (const key of ["Control+s", "Meta+s"]) {
+      const [file] = await Promise.all([page.waitForEvent("download"), field.press(key)]);
+      assert.equal(readValue(JSON.parse(await readFile(await file.path(), "utf8"))), 0.23);
+    }
+    assert.equal(files.length, 2);
+    await page.waitForFunction(() => document.querySelector("#storage-status").textContent.includes("저장됨"));
+    await page.reload();
+    assert.equal(Number(await field.inputValue()), 0.23);
+  },
+};

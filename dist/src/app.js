@@ -98,8 +98,9 @@ function render() {
   if (titleOwner !== p) $("title").value = p.title;
   const selected='선택 · '+p.title;if($('selected-object').textContent!==selected)$('selected-object').textContent=selected;
   $("color").value = p.material.color;
-  $("roughness").value = p.material.roughness;
-  $("metalness").value = p.material.metalness;
+  for (const id of ["roughness", "metalness"]) {
+    if (pendingTransform !== $(id)) $(id).value = p.material[id];
+  }
   $("mesh-count").textContent =
     (p.mesh.positions.length / 3).toLocaleString() +
     " 정점 · " +
@@ -159,7 +160,7 @@ for (const [group, label] of [
     input.min = group === "scale" ? ".001" : group==='rotation'?'-3600':"-100";
     input.max = group==='rotation'?'3600':"100";
     input.setAttribute("aria-label", label + " " + "XYZ"[i]);
-    bindTransform(input, group, i);
+    bindNumber(input, () => p.transform[group], i, "변환값");
     l.append(input);
     row.append(l);
   }
@@ -256,11 +257,13 @@ $("ground").onchange = () => {
 // Coalesce title edits into a single history entry. Never commit a partial IME syllable.
 const titleInput = $("title");
 let pendingTransform = null;
-function bindTransform(input, group, index) {
-  const value = () => p.transform[group][index];
+let commitMaterial;
+function bindNumber(input, target, index, label, material = false) {
+  const value = () => target()[index];
   input.oninput = () => {
     pendingTransform = input;
-    $("storage-status").textContent = "변환값 편집 중…";
+    commitMaterial = material ? apply : null;
+    $("storage-status").textContent = label + " 편집 중…";
   };
   const apply = () => {
     if (pendingTransform !== input) return true;
@@ -268,16 +271,16 @@ function bindTransform(input, group, index) {
     if (!Number.isFinite(next) || next < Number(input.min) || next > Number(input.max)) return false;
     pendingTransform = null;
     if (next === value()) {
-      $("storage-status").textContent = "변환값 변경 없음";
+      $("storage-status").textContent = label + " 변경 없음";
       return true;
     }
-    return change(() => (p.transform[group][index] = next));
+    return change(() => (target()[index] = next));
   };
   input.onblur = () => {
     if (!apply()) {
       pendingTransform = null;
       input.value = value();
-      $("storage-status").textContent = "기존 변환값 유지";
+      $("storage-status").textContent = "기존 " + label + " 유지";
     }
   };
   input.onkeydown = event => {
@@ -330,12 +333,8 @@ titleInput.addEventListener("keydown", event => {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && titleInput.value.trim()) commitTitle();
 });
-for (const id of ["color", "roughness", "metalness"])
-  $(id).onchange = () =>
-    change(
-      () =>
-        (p.material[id] = id === "color" ? $(id).value : Number($(id).value)),
-    );
+$("color").onchange = () => change(() => (p.material.color = $("color").value));
+for (const id of ["roughness", "metalness"]) bindNumber($(id), () => p.material, id, "재질", true);
 document.querySelectorAll("[data-color]").forEach((b) => {
   b.style.background = b.dataset.color;
   b.onclick = () => change(() => (p.material.color = b.dataset.color));
@@ -696,9 +695,10 @@ window.addEventListener("blur", () => {
   controls();
 });
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) {endStroke();endMovement();}
+  if (document.hidden) {endStroke();endMovement();commitMaterial?.();}
 });
 window.addEventListener("beforeunload", (e) => {
+  commitMaterial?.();
   if (dirty || titleOwner || pendingTransform) {
     e.preventDefault();
     e.returnValue = "";
