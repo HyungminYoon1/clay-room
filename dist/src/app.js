@@ -550,7 +550,10 @@ $("open-latest").onclick = () => {
   // The existing beforeunload handler guards edits made since the last save.
   location.reload();
 };
-function allowReplacement() {
+async function allowReplacement(generation) {
+  // Let storage updates queued by the native prompt reach this tab first.
+  await new Promise(resolve => setTimeout(resolve, 0));
+  if (generation !== importGeneration) return false;
   let latest;
   try { latest = localStorage.getItem(KEY); }
   catch { return true; } // Editing remains available without device storage.
@@ -564,6 +567,8 @@ function allowReplacement() {
     ? "다른 탭에서 기록을 지웠습니다. 이 기기에 새로 저장할까요?"
     : "다른 탭에서 저장한 ‘" + title + "’을 교체할까요? 취소하면 최신 저장본을 유지합니다.";
   if (!confirm(question)) return false;
+  await new Promise(resolve => setTimeout(resolve, 0));
+  if (generation !== importGeneration) return false;
   try {
     if (localStorage.getItem(KEY) !== latest) {
       status("확인 중 저장본이 다시 바뀌어 교체를 중단했습니다.");
@@ -573,9 +578,10 @@ function allowReplacement() {
     return true;
   } catch { return false; }
 }
-function replace(q) {
-  if(job||exporting||!allowReplacement())return;
-  importGeneration++;
+async function replace(q) {
+  if (job || exporting) return false;
+  const generation = ++importGeneration;
+  if (!await allowReplacement(generation) || generation !== importGeneration || job || exporting) return false;
   endStroke();
   endMovement();
   scene = validate(q);p=active(scene);marked.clear();marked.add(p.id);
@@ -596,9 +602,9 @@ function openShapeDialog(id, opener) {
   dialog.showModal();
 }
 $("new").onclick = event => openShapeDialog("new-dialog", event.currentTarget);
-$("new-dialog").addEventListener("close", () => {
+$("new-dialog").addEventListener("close", async () => {
   if ($("new-dialog").returnValue === "create")
-    try{replace(project($("shape").value, $("quality").value === "medium",Number($('initial-size').value)));}catch(e){status(e.message);}
+    try{await replace(project($("shape").value, $("quality").value === "medium",Number($('initial-size').value)));}catch(e){status(e.message);}
 });
 $("open").onchange = async () => {
   const token = ++importGeneration;
@@ -610,7 +616,7 @@ $("open").onchange = async () => {
     const raw = await file.text();
     if (token !== importGeneration) return;
     const q = parse(raw);
-    if (confirm("현재 조각을 불러온 파일로 바꿀까요?") && replace(q)) {
+    if (confirm("현재 조각을 불러온 파일로 바꿀까요?") && await replace(q)) {
       status("객체 " + scene.objects.length + "개를 불러왔습니다." + (dirty ? " 파일 저장이 필요합니다." : ""));
     }
   } catch (e) {

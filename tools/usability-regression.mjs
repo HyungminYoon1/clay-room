@@ -3,6 +3,38 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 export const checks = {
+  async R03(page) {
+    const key = "clay-room-project-v1";
+    const create = async () => {
+      await page.click("#new");
+      await page.selectOption("#quality", "low");
+      await page.click("#create");
+    };
+    await page.fill("#title", "내 작업");
+    await page.press("#title", "Tab");
+    await page.evaluate(k => {
+      function rename(title) {
+        const doc = JSON.parse(localStorage.getItem(k));
+        doc.objects.find(o => o.id === doc.activeId).title = title;
+        localStorage.setItem(k, JSON.stringify(doc));
+      }
+      rename("먼저 저장한 작업");
+      window.confirm = text => {
+        // The storage event can arrive just after a native confirmation returns.
+        if (text.includes("먼저 저장한 작업")) setTimeout(() => rename("최신 작업"), 0);
+        return true;
+      };
+    }, key);
+    await create();
+    await page.waitForFunction(k => localStorage.getItem(k)?.includes("최신 작업"), key);
+    await page.waitForFunction(() => document.body.innerText.includes("교체를 중단") ||
+      document.querySelector("#title").value !== "내 작업");
+    assert.equal(await page.inputValue("#title"), "내 작업");
+    assert.equal(await page.isVisible("#open-latest"), true);
+    await create();
+    await page.waitForFunction(k => !localStorage.getItem(k).includes("최신 작업"), key);
+    assert.notEqual(await page.inputValue("#title"), "내 작업");
+  },
   async M05(page) {
     for (const id of ["new","add-object"]) {
       const trigger = page.locator("#" + id);
