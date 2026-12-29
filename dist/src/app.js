@@ -257,11 +257,12 @@ $("ground").onchange = () => {
 // Coalesce title edits into a single history entry. Never commit a partial IME syllable.
 const titleInput = $("title");
 let pendingTransform = null;
-let commitMaterial;
+let commitMaterial, commitNumber;
 function bindNumber(input, target, index, label, material = false) {
   const value = () => target()[index];
   input.oninput = () => {
     pendingTransform = input;
+    commitNumber = apply;
     commitMaterial = material ? apply : null;
     $("storage-status").textContent = label + " 편집 중…";
   };
@@ -518,7 +519,16 @@ function download(blob, name) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
+// Keep focus on the numeric draft until it has been validated for the file.
+$("save").addEventListener("pointerdown", event => {
+  if (pendingTransform) event.preventDefault();
+});
 $("save").onclick = () => {
+  if (pendingTransform && !commitNumber()) {
+    pendingTransform?.focus();
+    $("storage-status").textContent = "입력 범위를 확인한 뒤 저장하세요.";
+    return;
+  }
   endStroke();endMovement();
   try {
     download(
